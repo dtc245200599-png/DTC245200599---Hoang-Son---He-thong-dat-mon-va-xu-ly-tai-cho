@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Hệ Thống Đặt Món và Xử Lý Tại Bếp (.NET 10 / RabbitMQ / SignalR)</title>
+<style>
+  :root {
+    --bg-0: #090b10;
+    --bg-1: #111520;
+    --bg-2: #181e2e;
+    --accent: #ff6b2c;
+    --accent-2: #ffb347;
+    --mint: #22d3a6;
+    --blue: #4ea8ff;
+    --danger: #ff4d6d;
+    --text: #f4f6fb;
+    --muted: #98a4be;
+    --glass: rgba(20, 25, 39, 0.78);
+    --border: rgba(255, 255, 255, 0.11);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    background: radial-gradient(circle at 50% -10%, #241918 0%, #0d1018 45%, #07090e 100%);
+    color: var(--text);
+    overflow-x: hidden;
+  }
+
+  /* Header */
+  header {
+    position: sticky; top: 0; z-index: 40;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    padding: 12px 24px;
+    background: rgba(9, 11, 16, 0.85);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo-badge {
+    width: 42px; height: 42px; border-radius: 12px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: grid; place-items: center; font-weight: 900; font-size: 20px; color: #120905;
+    box-shadow: 0 8px 24px rgba(255,107,44,.4);
+  }
+  .brand h1 { font-size: 20px; letter-spacing: 1.5px; font-weight: 800; }
+  .brand p { font-size: 11px; color: var(--muted); }
+
+  .nav-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn {
+    padding: 9px 15px; border-radius: 10px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.04); color: var(--text); cursor: pointer;
+    font-weight: 600; font-size: 13px; transition: all .2s;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .tab-btn:hover { background: rgba(255,255,255,0.1); transform: translateY(-1px); }
+  .tab-btn.active {
+    background: linear-gradient(135deg, var(--accent), #ff884d);
+    color: #150803; border-color: transparent;
+    box-shadow: 0 6px 18px rgba(255,107,44,.35);
+  }
+  .badge {
+    padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 800;
+    background: rgba(0,0,0,0.35); color: #fff;
+  }
+  .tab-btn.active .badge { background: rgba(0,0,0,0.22); color: #120804; }
+
+  .header-right { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    font-size: 12px; padding: 6px 11px; border-radius: 99px;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 10px var(--mint); }
+  .dot.offline { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+
+  /* Views */
+  main { max-width: 1460px; margin: 0 auto; padding: 18px 20px 60px; }
+  .view { display: none; animation: fadeIn .3s ease; }
+  .view.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  /* ======== ORDER 3D VIEW ======== */
+  .order-layout {
+    display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start;
+  }
+  @media (max-width: 1080px) { .order-layout { grid-template-columns: 1fr; } }
+
+  /* Single-row standing food shelf */
+  .shelf-wrapper {
+    position: relative;
+    background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 22px 20px 30px;
+    overflow: hidden;
+  }
+  .shelf-header {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    margin-bottom: 14px;
+  }
+  .shelf-header h2 { font-size: 18px; }
+  .shelf-hint { font-size: 12px; color: var(--muted); }
+
+  .cat-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .cat-chip {
+    padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.04); color: var(--muted); font-size: 12px; cursor: pointer;
+    transition: .2s;
+  }
+  .cat-chip.active, .cat-chip:hover { color: #fff; border-color: var(--accent); background: rgba(255,107,44,0.16); }
+
+  .counter-stage {
+    position: relative;
+    perspective: 1400px;
+    padding: 24px 10px 34px;
+  }
+  /* Reflective dark stone counter surface */
+  .counter-surface {
+    position: absolute; left: 0; right: 0; bottom: 8px; height: 58px;
+    background: linear-gradient(180deg, rgba(255,179,71,0.08) 0%, rgba(16,21,34,0.92) 35%, rgba(8,10,16,0.98) 100%);
+    border-top: 1px solid rgba(255,255,255,0.16);
+    border-radius: 14px;
+    transform: rotateX(58deg);
+    transform-origin: bottom center;
+    box-shadow: 0 -10px 40px rgba(255,107,44,0.12), inset 0 2px 12px rgba(255,255,255,0.12);
+    pointer-events: none;
+  }
+
+  /* ALL DISHES STANDING UPRIGHT IN ONE SINGLE HORIZONTAL ROW */
+  .standing-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 14px;
+    overflow-x: auto;
+    padding: 36px 18px 22px;
+    scroll-behavior: smooth;
+    transform-style: preserve-3d;
+    scrollbar-width: thin;
+    scrollbar-color: var(--accent) rgba(255,255,255,0.06);
+  }
+  .standing-row::-webkit-scrollbar { height: 8px; }
+  .standing-row::-webkit-scrollbar-thumb { background: rgba(255,107,44,0.65); border-radius: 99px; }
+
+  .stand-card {
+    position: relative;
+    flex: 0 0 150px;
+    height: 240px;
+    border-radius: 16px;
+    cursor: pointer;
+    transform-style: preserve-3d;
+    transform-origin: bottom center;
+    transform: perspective(1000px) rotateY(-12deg) translateZ(0);
+    transition: transform .42s cubic-bezier(.22,1,.36,1), box-shadow .35s ease, filter .3s ease;
+    background: #141926;
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: -8px 18px 28px rgba(0,0,0,0.65);
+    user-select: none;
+  }
+  /* 3D standing card thickness edge */
+  .stand-card::before {
+    content: "";
+    position: absolute; top: 4px; bottom: 4px; right: -8px; width: 8px;
+    background: linear-gradient(180deg, #ff8c52, #5e2a12);
+    border-radius: 0 6px 6px 0;
+    transform: rotateY(78deg);
+    transform-origin: left center;
+    opacity: .9;
+  }
+  /* Floor reflection under each standing dish */
+  .stand-card::after {
+    content: "";
+    position: absolute; left: 10px; right: 10px; bottom: -16px; height: 14px;
+    background: radial-gradient(ellipse at center, rgba(255,120,60,0.45), transparent 72%);
+    filter: blur(5px);
+    pointer-events: none;
+    transition: opacity .3s;
+  }
+  .stand-card:hover {
+    transform: perspective(1000px) rotateY(0deg) translateY(-26px) translateZ(44px) scale(1.05);
+    box-shadow: 0 28px 46px rgba(0,0,0,0.75), 0 0 28px rgba(255,107,44,0.38);
+    z-index: 10;
+  }
+  .stand-card:active {
+    transform: perspective(1000px) rotateY(0deg) translateY(-16px) translateZ(24px) scale(0.97);
+  }
+  .stand-img-wrap {
+    width: 100%; height: 158px; border-radius: 15px 15px 0 0; overflow: hidden; position: relative;
+    background: #1d2333;
+  }
+  .stand-img-wrap img {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+    transition: transform .45s ease;
+  }
+  .stand-card:hover .stand-img-wrap img { transform: scale(1.08); }
+  .stand-tag {
+    position: absolute; top: 8px; left: 8px;
+    background: rgba(9,11,16,0.78); backdrop-filter: blur(6px);
+    padding: 3px 8px; border-radius: 99px; font-size: 10px; font-weight: 700; color: var(--accent-2);
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .stand-info { padding: 10px 10px 8px; }
+  .stand-name { font-size: 13px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stand-price { font-size: 13px; font-weight: 800; color: var(--accent-2); margin-top: 4px; }
+  .stand-sub { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+  .ctrl-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.06); color: var(--text); font-weight: 600; font-size: 13px;
+    cursor: pointer; transition: .2s;
+  }
+  .btn:hover { background: rgba(255,255,255,0.13); }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), #ff884d);
+    color: #140803; border-color: transparent; font-weight: 800;
+    box-shadow: 0 8px 20px rgba(255,107,44,.32);
+  }
+  .btn-primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
+  .btn-mint { background: rgba(34,211,166,0.18); border-color: rgba(34,211,166,0.5); color: #8ffae0; }
+  .btn-danger { background: rgba(255,77,109,0.18); border-color: rgba(255,77,109,0.5); color: #ff9eb0; }
+
+  .opt-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .field select, .field input {
+    width: 100%; padding: 9px 11px; border-radius: 10px;
+    border: 1px solid var(--border); background: rgba(8,10,16,0.75); color: var(--text); font-size: 13px;
+  }
+
+  /* Cart Panel */
+  .cart-panel {
+    background: var(--glass); border: 1px solid var(--border); border-radius: 20px; padding: 18px;
+    position: sticky; top: 82px;
+  }
+  .cart-panel h3 { font-size: 17px; margin-bottom: 12px; display: flex; justify-content: space-between; }
+  .cart-items { max-height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+  .cart-row {
+    background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 12px;
+    padding: 9px 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .cart-row-name { font-size: 13px; font-weight: 700; }
+  .cart-row-meta { font-size: 11px; color: var(--muted); }
+  .qty-ctrl { display: flex; align-items: center; gap: 6px; }
+  .qty-btn {
+    width: 24px; height: 24px; border-radius: 7px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.08); color: #fff; cursor: pointer; font-weight: 700;
+  }
+  .cart-total {
+    display: flex; justify-content: space-between; font-size: 16px; font-weight: 800;
+    padding: 12px 0; border-top: 1px solid var(--border); margin-top: 8px;
+  }
+
+  /* ======== KITCHEN 3D KDS VIEW ======== */
+  .kds-top {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    margin-bottom: 16px;
+  }
+  .kds-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 960px) { .kds-grid { grid-template-columns: 1fr; } }
+  .kds-col {
+    background: rgba(16, 20, 32, 0.85); border: 1px solid var(--border); border-radius: 18px;
+    padding: 14px; min-height: 520px;
+  }
+  .kds-col-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--border);
+    font-weight: 800; font-size: 15px;
+  }
+  .ticket-list { display: flex; flex-direction: column; gap: 12px; }
+  .ticket-3d {
+    background: linear-gradient(155deg, #1b2236, #121725);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 14px; padding: 13px;
+    transition: transform .18s ease, box-shadow .2s ease;
+    transform-style: preserve-3d;
+    box-shadow: 0 12px 26px rgba(0,0,0,0.45);
+  }
+  .ticket-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .ticket-id { font-weight: 800; color: var(--accent-2); font-size: 14px; }
+  .ticket-timer { font-size: 12px; font-weight: 700; color: var(--mint); }
+  .ticket-items { display: flex; flex-direction: column; gap: 5px; margin: 8px 0 10px; font-size: 12.5px; }
+  .ticket-item-line {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    padding: 5px 8px; background: rgba(255,255,255,0.04); border-radius: 8px;
+  }
+  .heat-bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; margin-bottom: 10px; }
+  .heat-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--mint)); transition: width .5s linear; }
+
+  /* ======== TRACKING & ARCHITECTURE VIEW ======== */
+  .panel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 900px) { .panel-grid { grid-template-columns: 1fr; } }
+  .card-box {
+    background: var(--glass); border: 1px solid var(--border); border-radius: 18px; padding: 18px;
+  }
+  .card-box h3 { font-size: 16px; margin-bottom: 10px; }
+  .arch-flow {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 14px; background: rgba(0,0,0,0.28); border-radius: 14px; margin: 12px 0;
+  }
+  .arch-node {
+    flex: 1; min-width: 110px; padding: 10px; border-radius: 12px; text-align: center;
+    background: rgba(255,255,255,0.05); border: 1px solid var(--border); font-size: 12px;
+  }
+  .arch-node strong { display: block; font-size: 13px; margin-bottom: 3px; color: var(--accent-2); }
+  .arch-node.down { border-color: var(--danger); background: rgba(255,77,109,0.14); }
+  .log-box {
+    height: 250px; overflow-y: auto; background: #07090f; border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px; font-family: Consolas, monospace; font-size: 12px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .log-line { color: #b9c7e4; }
+  .log-line span { color: var(--mint); }
+  .status-pill {
+    padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 800; display: inline-block;
+  }
+  .st-Pending { background: rgba(255,179,71,0.2); color: #ffd085; }
+  .st-Preparing { background: rgba(78,168,255,0.2); color: #95ccff; }
+  .st-Ready { background: rgba(34,211,166,0.2); color: #82f7d8; }
+  .st-Cancelled { background: rgba(255,77,109,0.2); color: #ff99ac; }
+
+  .toast {
+    position: fixed; bottom: 22px; right: 22px; z-index: 99;
+    background: #141b2d; border: 1px solid var(--accent); color: #fff;
+    padding: 12px 16px; border-radius: 12px; box-shadow: 0 14px 34px rgba(0,0,0,0.6);
+    font-size: 13px; opacity: 0; transform: translateY(16px); pointer-events: none; transition: .28s;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="logo-badge">🍽️</div>
+    <div>
+      <h1>Hệ Thống Đặt Món và Xử Lý Tại Bếp</h1>
+      <p>Đặt món 3D & Bếp phân tán (.NET 10 • RabbitMQ • SignalR • Docker)</p>
+    </div>
+  </div>
+  <div class="nav-tabs">
+    <button class="tab-btn active" onclick="switchTab('order', this)">🍽️ Đặt Món 3D</button>
+    <button class="tab-btn" onclick="switchTab('kitchen', this)">🔥 Bếp 3D (KDS) <span class="badge" id="kdsBadge">0</span></button>
+    <button class="tab-btn" onclick="switchTab('track', this)">🔎 Tra Cứu & Kiến Trúc</button>
+  </div>
+  <div class="header-right">
+    <div class="pill"><span class="dot" id="workerDot"></span> <span id="workerLabel">KitchenWorker: ON</span></div>
+    <div class="pill">🐇 Queue: <strong id="queueCount">0</strong></div>
+  </div>
+</header>
+
+<main>
+  <!-- TAB 1: ORDER 3D -->
+  <section id="view-order" class="view active">
+    <div class="order-layout">
+      <div>
+        <div class="shelf-wrapper">
+          <div class="shelf-header">
+            <div>
+              <h2>Hàng Món Ăn Đứng Thẳng 3D (1 Hàng Duy Nhất)</h2>
+              <div class="shelf-hint">Di chuột để nhấc thẻ • Nhấn vào bất kỳ món nào để <strong>thêm nhanh vào giỏ hàng</strong></div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn" onclick="scrollShelf(-340)">◀ Cuộn trái</button>
+              <button class="btn" onclick="scrollShelf(340)">Cuộn phải ▶</button>
+            </div>
+          </div>
+
+          <div class="cat-bar" id="catBar"></div>
+
+          <div class="counter-stage">
+            <div class="counter-surface"></div>
+            <div class="standing-row" id="standingRow"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cart Sidebar -->
+      <aside class="cart-panel">
+        <h3>🛒 Giỏ Đặt Món <span style="font-size:12px;color:var(--muted)" id="cartCountText">0 món</span></h3>
+        <div class="opt-group" style="margin-bottom:12px;">
+          <div class="field">
+            <label>Tên khách</label>
+            <input id="customerName" value="Minh Quân" />
+          </div>
+          <div class="field">
+            <label>Số bàn</label>
+            <input id="tableNumber" value="Bàn 08" />
+          </div>
+        </div>
+        <div class="cart-items" id="cartItems">
+          <div style="font-size:13px;color:var(--muted);text-align:center;padding:24px 0;">Chưa chọn món nào. Hãy nhấn vào món ở thanh trên để thêm vào giỏ!</div>
+        </div>
+        <div class="cart-total">
+          <span>Tổng cộng</span>
+          <span id="cartTotal" style="color:var(--accent-2)">0₫</span>
+        </div>
+        <button class="btn btn-primary" style="width:100%;padding:12px;font-size:14px;" onclick="submitOrder()">🚀 Gửi Đơn Tới Bếp (POST /orders)</button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- TAB 2: KITCHEN 3D KDS -->
+  <section id="view-kitchen" class="view">
+    <div class="kds-top">
+      <div>
+        <h2>🔥 Màn Hình Điều Phối Bếp 3D (Kitchen Display System)</h2>
+        <div class="shelf-hint">Di chuột vào phiếu đơn để cảm nhận hiệu ứng nghiêng 3D • Cập nhật trạng thái thời gian thực qua SignalR</div>
+      </div>
+      <div class="ctrl-row">
+        <button class="btn btn-mint" id="toggleWorkerBtn" onclick="toggleKitchenWorker()">⏸️ Tạm Dừng KitchenWorker (Test Chịu Lỗi)</button>
+        <button class="btn" onclick="seedDemoOrder()">⚡ Tạo Đơn Demo Nhanh</button>
+      </div>
+    </div>
+
+    <div class="kds-grid">
+      <div class="kds-col">
+        <div class="kds-col-head"><span>⏳ Chờ Chế Biến (Pending)</span><span class="badge" id="cntPending">0</span></div>
+        <div class="ticket-list" id="colPending"></div>
+      </div>
+      <div class="kds-col">
+        <div class="kds-col-head"><span>🔥 Đang Chế Biến (Preparing)</span><span class="badge" id="cntPreparing">0</span></div>
+        <div class="ticket-list" id="colPreparing"></div>
+      </div>
+      <div class="kds-col">
+        <div class="kds-col-head"><span>✅ Sẵn Sàng Ra Món (Ready)</span><span class="badge" id="cntReady">0</span></div>
+        <div class="ticket-list" id="colReady"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: TRACKING & ARCHITECTURE -->
+  <section id="view-track" class="view">
+    <div class="panel-grid">
+      <div class="card-box">
+        <h3>🔎 Tra Cứu Đơn Hàng (GET /orders & GET /orders/{id})</h3>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input id="searchOrderId" placeholder="Nhập mã đơn (VD: FD-...) hoặc để trống xem tất cả" style="flex:1;padding:9px 12px;border-radius:10px;border:1px solid var(--border);background:#090c14;color:#fff;" />
+          <button class="btn btn-primary" onclick="renderOrderLookup()">Tra cứu</button>
+        </div>
+        <div id="lookupResults" style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;"></div>
+      </div>
+
+      <div class="card-box">
+        <h3>🧩 Mô Phỏng Kiến Trúc Phân Tán & Chịu Lỗi (Đề tài 04)</h3>
+        <p style="font-size:12.5px;color:var(--muted);line-height:1.5;">
+          Kiểm chứng cơ chế <strong>Durable Queue + Manual ACK</strong>: khi tạm dừng <code>KitchenWorker</code>, đơn mới gửi từ <code>OrderService</code> vẫn tồn tại an toàn trong <code>RabbitMQ</code> và lập tức được xử lý khi khôi phục Worker.
+        </p>
+        <div class="arch-flow">
+          <div class="arch-node"><strong>OrderService</strong>.NET 10 Minimal API</div>
+          <div>➜</div>
+          <div class="arch-node"><strong>RabbitMQ</strong>Queue: <span id="archQueue">0</span> msg</div>
+          <div>➜</div>
+          <div class="arch-node" id="archWorkerNode"><strong>KitchenWorker</strong><span id="archWorkerState">Running</span></div>
+          <div>➜</div>
+          <div class="arch-node"><strong>SignalR Hub</strong>Realtime Push</div>
+        </div>
+        <div class="ctrl-row" style="margin-bottom:10px;">
+          <button class="btn btn-mint" onclick="toggleKitchenWorker()">⏯️ Bật / Tắt KitchenWorker</button>
+          <button class="btn" onclick="clearLogs()">🧹 Xóa Log</button>
+        </div>
+        <div class="log-box" id="systemLogs"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const DISHES = [
+  {
+    id: "D01", name: "Phở Bò Wagyu Tái Lăn", cat: "Món Nước", price: 145000, time: 6, kcal: 540, protein: "38g", carbs: "52g",
+    img: "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=700&q=80",
+    desc: "Nước dùng xương ống hầm 14 giờ cùng quế hồi nướng, thịt bò Wagyu áp chảo lửa lớn mềm tan.",
+    ingredients: ["Thịt bò Wagyu MB6+", "Bánh phở tươi thủ công", "Nước dùng thảo mộc 14h", "Hành tây, ngò gai, chanh ớt"],
+    chef: "Chần bánh phở 12 giây, áp chảo Wagyu mặt ngoài cháy xém giữ độ hồng bên trong."
+  },
+  {
+    id: "D02", name: "Sườn Nướng Tảng BBQ", cat: "Món Nướng", price: 215000, time: 8, kcal: 780, protein: "54g", carbs: "32g",
+    img: "https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=700&q=80",
+    desc: "Sườn non nguyên tảng hun khói gỗ sồi, phết sốt mật ong tiêu đen óng ánh ăn kèm khoai nghiền.",
+    ingredients: ["Sườn non heo nhập khẩu", "Sốt BBQ mật ong hun khói", "Khoai tây nghiền bơ tỏi", "Bắp nướng bơ thảo mộc"],
+    chef: "Nướng chậm 130°C rồi quét sốt caramel hóa ở 220°C trong 3 phút cuối."
+  },
+  {
+    id: "D03", name: "Sushi Cá Hồi Khò Phô Mai", cat: "Hải Sản", price: 168000, time: 5, kcal: 420, protein: "29g", carbs: "46g",
+    img: "https://images.unsplash.com/photo-1579871494447-9811cf80d66c?auto=format&fit=crop&w=700&q=80",
+    desc: "Cá hồi Na Uy tươi béo ngậy, khò lửa trực tiếp cùng sốt phô mai cay và trứng cá chuồn giòn tan.",
+    ingredients: ["Cá hồi Na Uy Sashimi", "Gạo Nhật Koshihikari", "Sốt phô mai cay Aburi", "Trứng cá chuồn Tobiko"],
+    chef: "Khò lửa góc 45° vừa đủ dậy mùi thơm béo mà vẫn giữ lõi cá tươi mát."
+  },
+  {
+    id: "D04", name: "Burger Bò Mỹ 2 Tầng", cat: "Fastfood", price: 129000, time: 6, kcal: 820, protein: "46g", carbs: "58g",
+    img: "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=700&q=80",
+    desc: "Hai lớp thịt bò băm Smash giòn rìa, phô mai Cheddar chảy, hành caramel và bánh Brioche nướng bơ.",
+    ingredients: ["2x 120g Bò Mỹ xay thô", "Phô mai Cheddar Aged", "Vỏ bánh Brioche nướng bơ", "Sốt BBQ khói đặc biệt"],
+    chef: "Ép chảo gang nóng 240°C tạo lớp vỏ Maillard giòn thơm."
+  },
+  {
+    id: "D05", name: "Mì Ý Hải Sản Sốt Kem Nấm", cat: "Mì & Cơm", price: 155000, time: 7, kcal: 610, protein: "34g", carbs: "68g",
+    img: "https://images.unsplash.com/photo-1563379926898-05f4575a45d8?auto=format&fit=crop&w=700&q=80",
+    desc: "Sợi Linguine nấu chuẩn Al Dente quyện sốt kem Truffle béo nhẹ, tôm sú và sò điệp áp chảo.",
+    ingredients: ["Mì Linguine Ý", "Tôm sú tươi & sò điệp", "Kem tươi & dầu nấm Truffle", "Phô mai Parmesan 24 tháng"],
+    chef: "Đảo mì trực tiếp trong chảo sốt kèm 1 muỗng nước luộc mì để tạo độ sánh mượt."
+  },
+  {
+    id: "D06", name: "Cơm Tấm Sườn Bì Chả Trứng", cat: "Mì & Cơm", price: 89000, time: 5, kcal: 690, protein: "36g", carbs: "74g",
+    img: "https://images.unsplash.com/photo-1512058564366-18510be2db19?auto=format&fit=crop&w=700&q=80",
+    desc: "Sườn cốt lết ướp mật ong nướng than hoa thơm lừng, chả trứng hấp béo, mỡ hành và nước mắm kẹo.",
+    ingredients: ["Gạo tấm thơm dẻo", "Sườn cốt lết nướng than", "Bì thính & chả trứng", "Đồ chua & nước mắm ớt tỏi"],
+    chef: "Nướng sườn trên lửa than hồng, phết dầu hành ngay khi gắp ra đĩa."
+  },
+  {
+    id: "D07", name: "Ramen Tonkotsu Trứng Lòng Đào", cat: "Món Nước", price: 138000, time: 6, kcal: 640, protein: "35g", carbs: "62g",
+    img: "https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=700&q=80",
+    desc: "Nước súp xương heo sánh trắng đậm vị, thịt xá xíu Chashu khò lửa và trứng Ajitsuke lòng đào.",
+    ingredients: ["Nước dùng Tonkotsu 16h", "Thịt Chashu cuộn hầm mềm", "Trứng ngâm tương lòng đào", "Mộc nhĩ, rong biển Nori"],
+    chef: "Rưới dầu tỏi đen Mayu lên mặt tô trước khi bưng ra."
+  },
+  {
+    id: "D08", name: "Pizza Hải Sản Phô Mai Kéo Sợi", cat: "Fastfood", price: 189000, time: 8, kcal: 760, protein: "39g", carbs: "79g",
+    img: "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=700&q=80",
+    desc: "Đế bánh ủ lạnh 48 giờ viền giòn xốp, phủ mực, tôm, thanh cua và phô mai Mozzarella tươi.",
+    ingredients: ["Bột mì 00 ủ lạnh 48h", "Mozzarella tươi Ý", "Tôm, mực vòng, ớt chuông", "Sốt cà chua San Marzano"],
+    chef: "Nướng lò đá 380°C trong 180 giây giúp đế phồng rộp chuẩn Napoli."
+  },
+  {
+    id: "D09", name: "Gà Rán Sốt Cay Mật Ong Hàn Quốc", cat: "Món Nướng", price: 125000, time: 6, kcal: 710, protein: "42g", carbs: "48g",
+    img: "https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?auto=format&fit=crop&w=700&q=80",
+    desc: "Gà chiên 2 lần giòn rụm, áo lớp sốt Gochujang mật ong cay ngọt kèm củ cải muối giòn mát.",
+    ingredients: ["Má đùi gà rút xương", "Sốt Gochujang mật ong", "Mè trắng rang & hành lá", "Củ cải vàng muối chua"],
+    chef: "Chiên lần 2 ở 185°C cho vỏ siêu giòn rồi xóc nhanh với sốt ấm."
+  },
+  {
+    id: "D10", name: "Bánh Tiramisu Matcha Kem Tươi", cat: "Tráng Miệng", price: 79000, time: 3, kcal: 360, protein: "8g", carbs: "44g",
+    img: "https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?auto=format&fit=crop&w=700&q=80",
+    desc: "Lớp kem Mascarpone mịn tan hòa quyện trà xanh Uji Nhật Bản thanh mát và bánh Ladyfinger.",
+    ingredients: ["Phô mai Mascarpone Ý", "Bột trà xanh Matcha Uji", "Bánh sâm panh Ladyfinger", "Kem tươi Whipping"],
+    chef: "Rây lớp bột Matcha Uji mịn ngay lúc ra món để giữ trọn hương thơm."
+  }
+];
+
+function makeFallbackSvg(name) {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='600' height='450'>
+    <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#ff6b2c'/><stop offset='100%' stop-color='#1e2438'/></linearGradient></defs>
+    <rect width='100%' height='100%' fill='url(#g)'/>
+    <circle cx='300' cy='190' r='95' fill='rgba(255,255,255,0.16)'/>
+    <text x='50%' y='50%' text-anchor='middle' fill='#fff' font-size='56'>🍽️</text>
+    <text x='50%' y='76%' text-anchor='middle' fill='#fff' font-family='Segoe UI,sans-serif' font-weight='700' font-size='22'>${name}</text>
+  </svg>`;
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
+// State
+let activeCategory = "Tất cả";
+let cart = [];
+let orders = [];
+let rabbitQueue = [];
+let workerOnline = true;
+let logs = [];
+
+// Audio feedback via Web Audio API
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playTone(freq = 540, dur = 0.09, type = "sine") {
+  try {
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type; osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + dur);
+  } catch {}
+}
+
+function fmtVnd(n) { return n.toLocaleString("vi-VN") + "₫"; }
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+function addLog(tag, msg) {
+  const time = new Date().toLocaleTimeString("vi-VN");
+  logs.unshift({ time, tag, msg });
+  if (logs.length > 60) logs.pop();
+  renderLogs();
+}
+
+function renderLogs() {
+  const box = document.getElementById("systemLogs");
+  box.innerHTML = logs.map(l => `<div class="log-line"><span>[${l.time}] [${l.tag}]</span> ${l.msg}</div>`).join("");
+}
+
+function clearLogs() { logs = []; renderLogs(); }
+
+// Categories & Standing Row
+function renderCategories() {
+  const cats = ["Tất cả", ...new Set(DISHES.map(d => d.cat))];
+  document.getElementById("catBar").innerHTML = cats.map(c =>
+    `<button class="cat-chip ${c === activeCategory ? 'active' : ''}" onclick="setCategory('${c}')">${c}</button>`
+  ).join("");
+}
+
+function setCategory(cat) {
+  activeCategory = cat;
+  renderCategories();
+  renderStandingRow();
+}
+
+function renderStandingRow() {
+  const row = document.getElementById("standingRow");
+  const filtered = activeCategory === "Tất cả" ? DISHES : DISHES.filter(d => d.cat === activeCategory);
+  row.innerHTML = filtered.map(d => {
+    const idx = DISHES.findIndex(x => x.id === d.id);
+    return `
+      <div class="stand-card" onclick="addDishToCart(${idx})">
+        <div class="stand-img-wrap">
+          <img src="${d.img}" alt="${d.name}" onerror="this.src='${makeFallbackSvg(d.name)}'" />
+          <span class="stand-tag">${d.cat}</span>
+        </div>
+        <div class="stand-info">
+          <div class="stand-name" title="${d.name}">${d.name}</div>
+          <div class="stand-price">${fmtVnd(d.price)}</div>
+          <div class="stand-sub">⏱️ ~${d.time} phút • + Thêm vào giỏ</div>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+function scrollShelf(px) {
+  document.getElementById("standingRow").scrollBy({ left: px, behavior: "smooth" });
+}
+
+// Cart logic
+function addDishToCart(index) {
+  const d = DISHES[index];
+  if (!d) return;
+  const spice = "Cay nhẹ";
+  const note = "";
+  const key = `${d.id}|${spice}|${note}`;
+  const existing = cart.find(c => c.key === key);
+  if (existing) existing.qty++;
+  else cart.push({ key, dish: d, qty: 1, spice, note });
+  renderCart();
+  playTone(760, 0.08, "sine");
+  showToast(`Đã thêm "${d.name}" vào giỏ!`);
+}
+
+function updateCartQty(idx, delta) {
+  cart[idx].qty += delta;
+  if (cart[idx].qty <= 0) cart.splice(idx, 1);
+  renderCart();
+}
+
+function renderCart() {
+  const wrap = document.getElementById("cartItems");
+  const count = cart.reduce((s, c) => s + c.qty, 0);
+  const total = cart.reduce((s, c) => s + c.qty * c.dish.price, 0);
+  document.getElementById("cartCountText").textContent = `${count} món`;
+  document.getElementById("cartTotal").textContent = fmtVnd(total);
+
+  if (!cart.length) {
+    wrap.innerHTML = `<div style="font-size:13px;color:var(--muted);text-align:center;padding:24px 0;">Chưa chọn món nào. Hãy nhấn vào món ở thanh trên để thêm vào giỏ!</div>`;
+    return;
+  }
+  wrap.innerHTML = cart.map((c, i) => `
+    <div class="cart-row">
+      <div>
+        <div class="cart-row-name">${c.dish.name}</div>
+        <div class="cart-row-meta">${fmtVnd(c.dish.price)} • ${c.spice}${c.note ? ' • ' + c.note : ''}</div>
+      </div>
+      <div class="qty-ctrl">
+        <button class="qty-btn" onclick="updateCartQty(${i}, -1)">-</button>
+        <span style="min-width:18px;text-align:center;font-weight:700">${c.qty}</span>
+        <button class="qty-btn" onclick="updateCartQty(${i}, 1)">+</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+// Submit Order (Tries real .NET OrderService on port 5001, gracefully runs distributed simulator if standalone)
+async function submitOrder() {
+  if (!cart.length) { showToast("Giỏ hàng đang trống!"); return; }
+  const customerName = document.getElementById("customerName").value.trim() || "Khách lẻ";
+  const tableNumber = document.getElementById("tableNumber").value.trim() || "Bàn 01";
+
+  const now = new Date();
+  const id = `FD-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}-${Math.floor(100 + Math.random()*899)}`;
+  const items = cart.map(c => ({
+    dishId: c.dish.id, name: c.dish.name, quantity: c.qty, unitPrice: c.dish.price,
+    spiceLevel: c.spice, note: c.note, done: false
+  }));
+  const totalAmount = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+
+  const order = {
+    id, customerName, tableNumber, items, totalAmount,
+    status: "Pending", createdAt: Date.now(), prepStart: null, progress: 0
+  };
+
+  // Optional call to local Docker OrderService
+  fetch("http://localhost:5001/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ customerName, tableNumber, items })
+  }).catch(() => {});
+
+  orders.unshift(order);
+  rabbitQueue.push(order.id);
+  cart = [];
+  renderCart();
+  updateMetrics();
+  renderKDS();
+  renderOrderLookup();
+
+  addLog("OrderService", `POST /orders -> Tạo đơn ${id} (${tableNumber}, ${fmtVnd(totalAmount)}). Publish OrderCreatedEvent vào RabbitMQ.`);
+  playTone(880, 0.14, "triangle");
+  showToast(`Đã gửi đơn ${id} vào hàng đợi RabbitMQ!`);
+  processRabbitQueue();
+}
+
+function seedDemoOrder() {
+  const d1 = DISHES[Math.floor(Math.random() * DISHES.length)];
+  const d2 = DISHES[Math.floor(Math.random() * DISHES.length)];
+  cart = [
+    { key: d1.id, dish: d1, qty: 1, spice: "Cay nhẹ", note: "Làm nóng" },
+    { key: d2.id, dish: d2, qty: 1, spice: "Không cay", note: "" }
+  ];
+  submitOrder();
+}
+
+// RabbitMQ + KitchenWorker simulation
+function toggleKitchenWorker() {
+  workerOnline = !workerOnline;
+  const dot = document.getElementById("workerDot");
+  const label = document.getElementById("workerLabel");
+  const btn = document.getElementById("toggleWorkerBtn");
+  const node = document.getElementById("archWorkerNode");
+  const state = document.getElementById("archWorkerState");
+
+  dot.classList.toggle("offline", !workerOnline);
+  label.textContent = workerOnline ? "KitchenWorker: ON" : "KitchenWorker: PAUSED";
+  btn.textContent = workerOnline ? "⏸️ Tạm Dừng KitchenWorker (Test Chịu Lỗi)" : "▶️ Khôi Phục KitchenWorker";
+  node.classList.toggle("down", !workerOnline);
+  state.textContent = workerOnline ? "Running" : "Stopped (Durable Queue active)";
+
+  addLog("Docker/Worker", workerOnline
+    ? "KitchenWorker đã khởi động lại — đang tiêu thụ toàn bộ đơn còn tồn trong RabbitMQ!"
+    : "KitchenWorker tạm dừng — đơn mới sẽ được lưu bền vững trong RabbitMQ (không mất đơn).");
+
+  if (workerOnline) processRabbitQueue();
+}
+
+function processRabbitQueue() {
+  if (!workerOnline || rabbitQueue.length === 0) { updateMetrics(); return; }
+  const activeCooking = orders.filter(o => o.status === "Preparing").length;
+  if (activeCooking >= 3) return;
+
+  const nextId = rabbitQueue.shift();
+  const order = orders.find(o => o.id === nextId && o.status === "Pending");
+  updateMetrics();
+  if (!order) { processRabbitQueue(); return; }
+
+  setTimeout(() => {
+    if (!workerOnline || order.status !== "Pending") {
+      if (order.status === "Pending") rabbitQueue.unshift(order.id);
+      updateMetrics();
+      return;
+    }
+    order.status = "Preparing";
+    order.prepStart = Date.now();
+    order.progress = 10;
+    addLog("KitchenWorker", `Consume ${order.id} -> Chuyển trạng thái Preparing.`);
+    addLog("SignalR Hub", `Broadcast OrderStatusChanged(${order.id}, Preparing) tới toàn bộ Client.`);
+    renderKDS();
+    renderOrderLookup();
+    processRabbitQueue();
+  }, 1200);
+}
+
+// Live cooking progress loop
+setInterval(() => {
+  let changed = false;
+  orders.forEach(o => {
+    if (o.status === "Preparing" && workerOnline) {
+      o.progress = Math.min(100, o.progress + 12);
+      changed = true;
+      if (o.progress >= 100) {
+        o.status = "Ready";
+        o.items.forEach(i => i.done = true);
+        addLog("KitchenWorker", `Hoàn tất đơn ${o.id} -> Manual ACK tới RabbitMQ.`);
+        addLog("SignalR Hub", `Broadcast OrderStatusChanged(${o.id}, Ready) — Mời phục vụ ra món!`);
+        playTone(1040, 0.18, "sine");
+        showToast(`🔔 Đơn ${o.id} (${o.tableNumber}) đã sẵn sàng ra món!`);
+        processRabbitQueue();
+      }
+    }
+  });
+  if (changed) {
+    renderKDS();
+    renderOrderLookup();
+  }
+}, 1000);
+
+function setOrderStatus(id, status) {
+  const o = orders.find(x => x.id === id);
+  if (!o) return;
+  o.status = status;
+  if (status === "Preparing") { o.prepStart = Date.now(); o.progress = 20; }
+  if (status === "Ready") { o.progress = 100; o.items.forEach(i => i.done = true); }
+  rabbitQueue = rabbitQueue.filter(q => q !== id);
+  addLog("OrderService", `PATCH /orders/${id}/status -> ${status}`);
+  addLog("SignalR Hub", `Broadcast OrderStatusChanged(${id}, ${status})`);
+  updateMetrics();
+  renderKDS();
+  renderOrderLookup();
+}
+
+function toggleDishDone(orderId, idx) {
+  const o = orders.find(x => x.id === orderId);
+  if (!o) return;
+  o.items[idx].done = !o.items[idx].done;
+  renderKDS();
+}
+
+function renderKDS() {
+  const p = orders.filter(o => o.status === "Pending");
+  const pr = orders.filter(o => o.status === "Preparing");
+  const r = orders.filter(o => o.status === "Ready");
+
+  document.getElementById("cntPending").textContent = p.length;
+  document.getElementById("cntPreparing").textContent = pr.length;
+  document.getElementById("cntReady").textContent = r.length;
+  document.getElementById("kdsBadge").textContent = p.length + pr.length;
+
+  const renderTicket = o => {
+    const sec = Math.floor((Date.now() - o.createdAt) / 1000);
+    return `
+      <div class="ticket-3d" onmousemove="tiltTicket(event,this)" onmouseleave="resetTicket(this)">
+        <div class="ticket-head">
+          <span class="ticket-id">${o.id} • ${o.tableNumber}</span>
+          <span class="ticket-timer">⏱️ ${sec}s</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Khách: ${o.customerName} • ${fmtVnd(o.totalAmount)}</div>
+        ${o.status === "Preparing" ? `<div class="heat-bar"><div class="heat-fill" style="width:${o.progress}%"></div></div>` : ''}
+        <div class="ticket-items">
+          ${o.items.map((it, idx) => `
+            <div class="ticket-item-line">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" ${it.done ? 'checked' : ''} onchange="toggleDishDone('${o.id}',${idx})" />
+                <span style="${it.done ? 'text-decoration:line-through;opacity:.6' : ''}"><strong>${it.quantity}x</strong> ${it.name} (${it.spiceLevel})</span>
+              </label>
+            </div>
+          `).join("")}
+        </div>
+        <div class="ctrl-row">
+          ${o.status === "Pending" ? `<button class="btn btn-primary" style="flex:1" onclick="setOrderStatus('${o.id}','Preparing')">🔥 Nấu Ngay</button>` : ''}
+          ${o.status === "Preparing" ? `<button class="btn btn-mint" style="flex:1" onclick="setOrderStatus('${o.id}','Ready')">✅ Ra Món</button>` : ''}
+          ${o.status !== "Ready" ? `<button class="btn btn-danger" onclick="setOrderStatus('${o.id}','Cancelled')">Hủy</button>` : '<span style="font-size:12px;color:var(--mint);font-weight:700">✔ Đã hoàn tất</span>'}
+        </div>
+      </div>`;
+  };
+
+  document.getElementById("colPending").innerHTML = p.length ? p.map(renderTicket).join("") : `<div style="font-size:12px;color:var(--muted)">Không có đơn chờ.</div>`;
+  document.getElementById("colPreparing").innerHTML = pr.length ? pr.map(renderTicket).join("") : `<div style="font-size:12px;color:var(--muted)">Chưa có đơn đang nấu.</div>`;
+  document.getElementById("colReady").innerHTML = r.length ? r.map(renderTicket).join("") : `<div style="font-size:12px;color:var(--muted)">Chưa có đơn hoàn tất.</div>`;
+}
+
+function tiltTicket(e, el) {
+  const rect = el.getBoundingClientRect();
+  const x = (e.clientX - rect.left) / rect.width - 0.5;
+  const y = (e.clientY - rect.top) / rect.height - 0.5;
+  el.style.transform = `perspective(700px) rotateX(${(-y*12).toFixed(1)}deg) rotateY(${(x*12).toFixed(1)}deg) translateY(-2px)`;
+}
+function resetTicket(el) { el.style.transform = ""; }
+
+function updateMetrics() {
+  document.getElementById("queueCount").textContent = rabbitQueue.length;
+  document.getElementById("archQueue").textContent = rabbitQueue.length;
+}
+
+function renderOrderLookup() {
+  const q = (document.getElementById("searchOrderId")?.value || "").trim().toLowerCase();
+  const list = q ? orders.filter(o => o.id.toLowerCase().includes(q) || o.tableNumber.toLowerCase().includes(q)) : orders;
+  const box = document.getElementById("lookupResults");
+  if (!list.length) {
+    box.innerHTML = `<div style="font-size:13px;color:var(--muted);padding:16px 0;">Chưa có đơn hàng phù hợp.</div>`;
+    return;
+  }
+  box.innerHTML = list.map(o => `
+    <div class="cart-row" style="align-items:flex-start;">
+      <div>
+        <div class="cart-row-name">${o.id} — ${o.tableNumber} (${o.customerName})</div>
+        <div class="cart-row-meta">${o.items.map(i => `${i.quantity}x ${i.name}`).join(", ")}</div>
+        <div class="cart-row-meta" style="color:var(--accent-2);font-weight:700;margin-top:3px;">${fmtVnd(o.totalAmount)}</div>
+      </div>
+      <span class="status-pill st-${o.status}">${o.status}</span>
+    </div>
+  `).join("");
+}
+
+function switchTab(name, btn) {
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.getElementById(`view-${name}`).classList.add("active");
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  if (name === "kitchen") renderKDS();
+  if (name === "track") renderOrderLookup();
+}
+
+// Init
+renderCategories();
+renderStandingRow();
+renderCart();
+renderKDS();
+renderOrderLookup();
+addLog("System", "Khởi tạo Hệ Thống Đặt Món và Xử Lý Tại Bếp (.NET 10 / RabbitMQ / SignalR) thành công.");
+</script>
+</body>
+</html>
